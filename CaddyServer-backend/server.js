@@ -169,6 +169,7 @@ app.post('/api/servers/:serverId/apply/:configId', async (req, res) => {
 
                 res.json({ message: 'Configuration applied successfully', status: response.status });
             } catch (error) {
+                console.error('[APPLY_ERROR] Failed to apply config:', error.message, error.response?.data);
                 res.status(500).json({
                     error: 'Failed to apply configuration to remote server',
                     details: error.response?.data || error.message
@@ -257,6 +258,17 @@ app.post('/api/domains/:id/toggle-ssl', (req, res) => {
         try { await syncDomainsWithCaddy(); } catch (e) { }
         res.json({ success: true });
     });
+});
+
+app.put('/api/domains/:id', (req, res) => {
+    const d = req.body;
+    db.run('UPDATE domains SET host = ?, upstream = ?, type = ?, ssl = ? WHERE id = ?',
+        [d.host, d.upstream, d.type || 'proxy', d.ssl ? 1 : 0, req.params.id],
+        async function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            try { await syncDomainsWithCaddy(); } catch (e) { }
+            res.json({ success: true });
+        });
 });
 
 // --- Caddy Admin API Proxy (Generic Nested Paths) ---
@@ -369,4 +381,7 @@ app.post('/api/caddy/adapt', async (req, res) => {
 
 app.listen(PORT, () => {
     console.log(`Backend Middleware running on http://localhost:${PORT}`);
+    console.log('Connected to SQLite database.');
+    // Sync domains to Caddy on startup to ensure consistency
+    syncDomainsWithCaddy().catch(err => console.error('Startup Sync Failed:', err.message));
 });
