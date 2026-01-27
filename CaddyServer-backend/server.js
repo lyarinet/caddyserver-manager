@@ -110,6 +110,11 @@ const syncDomainsWithCaddy = async () => {
     });
 };
 
+// --- Health Check ---
+app.get('/api/health', (req, res) => {
+    res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
 // --- Servers ---
 app.get('/api/servers', (req, res) => {
     db.all('SELECT * FROM servers', [], (err, rows) => {
@@ -399,9 +404,248 @@ app.post('/api/caddy/adapt', async (req, res) => {
     }
 });
 
+// =============== CADDY BEST PRACTICES ENDPOINTS ===============
+
+// GET Caddy version and info
+app.get('/api/caddy/version', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/version`, { timeout: 5000 });
+        res.json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch Caddy version', details: error.message });
+    }
+});
+
+// GET Caddy metrics and stats
+app.get('/api/caddy/metrics', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/metrics`, { timeout: 5000 });
+        // Parse Prometheus format metrics
+        const lines = response.data.split('\n');
+        const metrics = {
+            http_requests_total: 0,
+            http_request_duration_seconds: {},
+            http_connections_total: 0
+        };
+        
+        lines.forEach(line => {
+            if (line.startsWith('caddy_http_requests_total')) {
+                const match = line.match(/caddy_http_requests_total\{[^}]*\}\s+(\d+)/);
+                if (match) metrics.http_requests_total += parseInt(match[1]);
+            }
+            if (line.startsWith('caddy_http_connections_total')) {
+                const match = line.match(/caddy_http_connections_total\{[^}]*\}\s+(\d+)/);
+                if (match) metrics.http_connections_total += parseInt(match[1]);
+            }
+        });
+        
+        res.json(metrics);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch metrics', details: error.message });
+    }
+});
+
+// GET Caddy configuration
+app.get('/api/caddy/config/full', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/config/`, { timeout: 5000 });
+        res.json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch Caddy config', details: error.message });
+    }
+});
+
+// GET Caddy TLS certificates
+app.get('/api/caddy/certificates', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/config/apps/tls/certificates`, { timeout: 5000 });
+        res.json(response.data || []);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch certificates', details: error.message });
+    }
+});
+
+// GET Caddy plugins/modules info
+app.get('/api/caddy/plugins', async (req, res) => {
+    try {
+        const versionResp = await axios.get(`${CADDY_ADMIN_API}/version`, { timeout: 5000 });
+        // Return information about Caddy's built-in modules
+        const plugins = {
+            http_handlers: [
+                'reverse_proxy',
+                'static_response',
+                'file_server',
+                'rewrite',
+                'uri',
+                'header',
+                'request_body',
+                'encode',
+                'templates',
+                'authenticate'
+            ],
+            http_matchers: [
+                'host',
+                'path',
+                'method',
+                'query',
+                'header',
+                'path_regexp',
+                'file'
+            ],
+            tls_issuers: [
+                'acme',
+                'internal'
+            ],
+            modules: versionResp.data || {}
+        };
+        res.json(plugins);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch plugin info', details: error.message });
+    }
+});
+
+// GET Caddy TLS automation policies
+app.get('/api/caddy/tls/automation', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/config/apps/tls/automation`, { timeout: 5000 });
+        res.json(response.data || { policies: [] });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch TLS policies', details: error.message });
+    }
+});
+
+// POST new TLS automation policy
+app.post('/api/caddy/tls/automation', async (req, res) => {
+    try {
+        const { subjects, issuer } = req.body;
+        if (!subjects || !Array.isArray(subjects)) {
+            return res.status(400).json({ error: 'subjects must be an array' });
+        }
+        
+        const policy = {
+            subjects,
+            issuers: [{ module: issuer || 'acme' }]
+        };
+        
+        const response = await axios.post(
+            `${CADDY_ADMIN_API}/config/apps/tls/automation/policies`,
+            policy,
+            { headers: { 'Content-Type': 'application/json' }, timeout: 5000 }
+        );
+        res.json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to create TLS policy', details: error.message });
+    }
+});
+
+// GET HTTP server routes
+app.get('/api/caddy/routes', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/config/apps/http/servers/srv0/routes`, { timeout: 5000 });
+        res.json(response.data || []);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch routes', details: error.message });
+    }
+});
+
+// POST new HTTP route
+app.post('/api/caddy/routes', async (req, res) => {
+    try {
+        const route = req.body;
+        const response = await axios.post(
+            `${CADDY_ADMIN_API}/config/apps/http/servers/srv0/routes`,
+            route,
+            { headers: { 'Content-Type': 'application/json' }, timeout: 5000 }
+        );
+        res.json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to create route', details: error.message });
+    }
+});
+
+// GET Caddy logs
+app.get('/api/caddy/logs', async (req, res) => {
+    try {
+        const response = await axios.get(`${CADDY_ADMIN_API}/config/logging`, { timeout: 5000 });
+        res.json(response.data || { logs: {} });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to fetch logging config', details: error.message });
+    }
+});
+
+// GET Caddy health (endpoint already exists as /api/health, but also provide Caddy-specific)
+app.get('/api/caddy/health', async (req, res) => {
+    try {
+        const versionResp = await axios.get(`${CADDY_ADMIN_API}/version`, { timeout: 2000 });
+        const configResp = await axios.get(`${CADDY_ADMIN_API}/config`, { timeout: 2000 });
+        
+        res.json({
+            status: 'ok',
+            version: versionResp.data,
+            config_loaded: !!configResp.data,
+            timestamp: new Date().toISOString()
+        });
+    } catch (error) {
+        res.status(503).json({ 
+            status: 'error', 
+            message: 'Caddy is not responding',
+            timestamp: new Date().toISOString()
+        });
+    }
+});
+
+// =============== LOAD BALANCING ENDPOINTS ===============
+
+// GET configured upstreams (from domains)
+app.get('/api/upstreams', (req, res) => {
+    db.all(`
+        SELECT DISTINCT upstream, COUNT(*) as domain_count 
+        FROM domains 
+        GROUP BY upstream
+    `, [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows.map(deserialize));
+    });
+});
+
+// POST new upstream configuration
+app.post('/api/upstreams', express.json(), (req, res) => {
+    const { upstream, description } = req.body;
+    if (!upstream) return res.status(400).json({ error: 'upstream is required' });
+    
+    // Just document that upstreams are defined via domains
+    res.status(201).json({
+        message: 'Upstreams are managed through domain definitions',
+        upstream,
+        description
+    });
+});
+
+// =============== LOAD BALANCING POLICIES ===============
+
+app.get('/api/caddy/policies', (req, res) => {
+    res.json({
+        policies: [
+            { name: 'random_choice', description: 'Random upstream selection' },
+            { name: 'least_conn', description: 'Upstream with least connections' },
+            { name: 'round_robin', description: 'Rotational selection (default)' },
+            { name: 'least_request', description: 'Upstream with least requests' },
+            { name: 'uri_hash', description: 'Consistent hash based on request URI' },
+            { name: 'header', description: 'Hash based on request header value' },
+            { name: 'url_hash', description: 'Hash based on request URL' }
+        ],
+        current_policy: 'least_conn'
+    });
+});
+
 app.listen(PORT, () => {
     console.log(`Backend Middleware running on http://localhost:${PORT}`);
     console.log('Connected to SQLite database.');
-    // Sync domains to Caddy on startup to ensure consistency
-    syncDomainsWithCaddy().catch(err => console.error('Startup Sync Failed:', err.message));
+    // Attempt to sync domains to Caddy on startup (non-blocking)
+    // This is optional - Caddy may not be running yet
+    setTimeout(() => {
+        syncDomainsWithCaddy().catch(err => {
+            console.warn('[SYNC] Caddy sync failed (this is OK if Caddy is not running):', err.message);
+        });
+    }, 2000);
 });

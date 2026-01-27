@@ -1,0 +1,172 @@
+# ============================================================================
+# Caddy Configuration File - Professional Setup
+# ============================================================================
+# Based on Caddy Server Best Practices: https://caddyserver.com/docs/
+# This configuration demonstrates:
+# - HTTP/HTTPS with automatic TLS
+# - Reverse proxying
+# - Load balancing
+# - Security headers
+# - Logging and metrics
+# - Error handling
+# ============================================================================
+
+# Global options - applies to all sites
+{
+    # Admin API for management
+    admin localhost:2019 {
+        # Allow local access only
+    }
+
+    # Use local CA for development (self-signed)
+    local_certs
+
+    # Skip automatic HTTPS upgrades in development
+    skip_install_trust
+
+    # Default SNI for TLS
+    default_sni localhost
+
+    # Global logging
+    log {
+        output stdout
+        format json
+    }
+}
+
+# ============================================================================
+# Development Site - Localhost with HTTP
+# ============================================================================
+# Routes all traffic to frontend on port 3000, API to port 4000
+localhost:80 {
+    # Security headers (best practice from Caddy docs)
+    header / X-Content-Type-Options "nosniff"
+    header / X-Frame-Options "DENY"
+    header / X-XSS-Protection "1; mode=block"
+    header / Referrer-Policy "strict-origin-when-cross-origin"
+
+    # API routes to backend
+    route /api* {
+        # Strip /api prefix before proxying
+        uri strip_prefix /api
+        
+        reverse_proxy localhost:4000 {
+            # Health checks
+            health localhost:4000/api/health
+            health_interval 10s
+            health_timeout 5s
+            
+            # Connection pooling
+            transport http {
+                dial_timeout 5s
+                read_timeout 10s
+                write_timeout 10s
+                max_conns 100
+            }
+
+            # Request/Response headers
+            header_up X-Forwarded-Host {host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Real-IP {remote_host}
+
+            # Retry policy
+            policy least_conn
+        }
+    }
+
+    # Serve frontend on root
+    route / {
+        reverse_proxy localhost:3000 {
+            # Connection settings
+            transport http {
+                dial_timeout 5s
+                read_timeout 10s
+                write_timeout 10s
+            }
+
+            # WebSocket support
+            header_up Connection "upgrade"
+            header_up Upgrade "websocket"
+
+            # Headers
+            header_up X-Forwarded-Host {host}
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Real-IP {remote_host}
+
+            # Health check
+            health localhost:3000/
+            health_interval 30s
+            health_timeout 5s
+        }
+    }
+
+    # Logging
+    log {
+        output stdout
+        format json
+        level info
+    }
+}
+
+# ============================================================================
+# Production Site Examples (Commented Out)
+# ============================================================================
+
+# example.com {
+#     # Automatic HTTPS with Let's Encrypt
+#     
+#     # Redirect www to non-www
+#     @www host www.example.com
+#     redir @www https://example.com{uri}
+#
+#     # Security headers
+#     header / Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+#     header / X-Content-Type-Options "nosniff"
+#     header / X-Frame-Options "DENY"
+#     header / Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'"
+#
+#     # API routing
+#     route /api* {
+#         uri strip_prefix /api
+#         
+#         # Load balanced backend (round-robin)
+#         reverse_proxy localhost:3001 localhost:3002 localhost:3003 {
+#             policy random_choice
+#             transport http {
+#                 dial_timeout 5s
+#                 keepalive 30s
+#                 max_conns 1000
+#             }
+#         }
+#     }
+#
+#     # Frontend
+#     route / {
+#         reverse_proxy localhost:5000 {
+#             transport http {
+#                 dial_timeout 5s
+#             }
+#         }
+#     }
+#
+#     # Logging
+#     log {
+#         output file /var/log/caddy/access.log {
+#             roll_size 100mb
+#             roll_keep 5
+#             roll_keep_days 7
+#         }
+#         format json
+#         level info
+#     }
+#
+#     # Metrics - requires metrics plugin
+#     metrics /metrics
+# }
+
+# ============================================================================
+# Health Check Endpoint (add to backend)
+# ============================================================================
+# The backend should expose:
+# GET /api/health -> {"status": "ok"}
+

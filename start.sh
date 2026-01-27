@@ -84,17 +84,32 @@ echo -e "${BLUE}========================================${NC}"
 echo -e "${YELLOW}📡 Installing Backend Dependencies...${NC}"
 cd "$PROJECT_ROOT/CaddyServer-backend"
 if [ ! -d "node_modules" ]; then
-    npm install
-    echo -e "${GREEN}✓ Backend dependencies installed${NC}"
+    echo -e "${YELLOW}Running npm install for backend...${NC}"
+    if npm install; then
+        echo -e "${GREEN}✓ Backend dependencies installed successfully${NC}"
+    else
+        echo -e "${RED}❌ Backend npm install failed${NC}"
+        exit 1
+    fi
 else
     echo -e "${GREEN}✓ Backend dependencies already installed${NC}"
+fi
+
+# Verify backend installation
+if [ ! -f "package.json" ]; then
+    echo -e "${RED}❌ Backend package.json not found${NC}"
+    exit 1
 fi
 
 # Seed database if not exists
 echo -e "${YELLOW}🌱 Seeding database...${NC}"
 if [ ! -f "database.sqlite" ]; then
-    node seed.js || true
-    echo -e "${GREEN}✓ Database seeded${NC}"
+    echo -e "${YELLOW}Creating initial database...${NC}"
+    if node seed.js; then
+        echo -e "${GREEN}✓ Database seeded successfully${NC}"
+    else
+        echo -e "${YELLOW}⚠️  Database seeding skipped (will use empty DB)${NC}"
+    fi
 else
     echo -e "${GREEN}✓ Database already exists${NC}"
 fi
@@ -102,11 +117,19 @@ fi
 # Install Frontend Dependencies
 echo -e "${YELLOW}💻 Installing Frontend Dependencies...${NC}"
 cd "$PROJECT_ROOT/CaddyServer-frontend"
-if [ ! -d "node_modules" ]; then
-    npm install 2>/dev/null || true
-    echo -e "${GREEN}✓ Frontend dependencies installed${NC}"
+if [ -f "package.json" ]; then
+    if [ ! -d "node_modules" ]; then
+        echo -e "${YELLOW}Running npm install for frontend...${NC}"
+        if npm install 2>&1 | tee /tmp/npm-install.log; then
+            echo -e "${GREEN}✓ Frontend dependencies installed successfully${NC}"
+        else
+            echo -e "${YELLOW}⚠️  Frontend npm install had issues (frontend may not start)${NC}"
+        fi
+    else
+        echo -e "${GREEN}✓ Frontend dependencies already installed${NC}"
+    fi
 else
-    echo -e "${GREEN}✓ Frontend dependencies already installed${NC}"
+    echo -e "${YELLOW}⚠️  No package.json found in frontend (frontend will skip)${NC}"
 fi
 
 echo -e "${BLUE}========================================${NC}"
@@ -136,24 +159,32 @@ fi
 
 sleep 2
 
-# Start Caddy (if available)
-if command -v caddy &> /dev/null; then
-    echo -e "${YELLOW}🔄 Starting Caddy Server (port 2019)...${NC}"
-    caddy start &
-    CADDY_PID=$!
-    echo -e "${GREEN}✓ Caddy started (PID: $CADDY_PID)${NC}"
-fi
+# Start Caddy (Optional - disabled by default for development)
+# Uncomment below to enable Caddy proxy layer
+# if command -v caddy &> /dev/null; then
+#     echo -e "${YELLOW}🔄 Starting Caddy Server...${NC}"
+#     cd "$PROJECT_ROOT"
+#     caddy start --config Caddyfile &
+#     CADDY_PID=$!
+#     echo -e "${GREEN}✓ Caddy started (PID: $CADDY_PID)${NC}"
+# fi
+CADDY_PID=""
 
 echo -e "${GREEN}========================================${NC}"
 echo -e "${GREEN}  ✨ All services started!${NC}"
 echo -e "${GREEN}========================================${NC}"
 echo -e ""
 echo -e "${BLUE}📋 Service URLs:${NC}"
-echo -e "  Backend API:  ${YELLOW}http://localhost:4000${NC}"
-echo -e "  Frontend:     ${YELLOW}http://localhost:3000${NC}"
-echo -e "  Caddy Admin:  ${YELLOW}http://localhost:2019${NC}"
+echo -e "  🌐 Frontend UI:       ${YELLOW}http://localhost:3000${NC}"
+echo -e "  📡 Backend API:       ${YELLOW}http://localhost:4000${NC}"
+echo -e "  ⚙️  Caddy Admin API:   ${YELLOW}http://localhost:2019${NC}"
 echo -e ""
-echo -e "${YELLOW}Press Ctrl+C to stop all services${NC}"
+echo -e "${BLUE}📌 For Development:${NC}"
+echo -e "  - Open Frontend:      ${YELLOW}http://localhost:3000${NC}"
+echo -e "  - Test Backend:       ${YELLOW}curl http://localhost:4000/api/servers${NC}"
+echo -e "  - Backend Docs:       ${YELLOW}Check CaddyServer-backend/server.js for available endpoints${NC}"
+echo -e ""
+echo -e "${YELLOW}⏹️  Press Ctrl+C to stop all services${NC}"
 echo -e ""
 
 # Handle shutdown
