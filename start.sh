@@ -47,23 +47,33 @@ else
     echo -e "${GREEN}✓ npm $(npm -v) found${NC}"
 fi
 
-# Check for Caddy
+# Check for Caddy (Optional)
 echo -e "${YELLOW}📦 Checking for Caddy...${NC}"
 if ! command -v caddy &> /dev/null; then
-    echo -e "${YELLOW}Caddy not found. Installing...${NC}"
+    echo -e "${YELLOW}Caddy not found. Installing from binary...${NC}"
     if command -v apt-get &> /dev/null; then
-        sudo apt-get install -y debian-keyring debian-archive-keyring apt-transport-https
-        curl -1sLf 'https://dl.caddy.community/api/gpg/key/gpg-B3FF41C649C0497FB434-3B76018888C7F7A7E062.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
-        curl -1sLf 'https://dl.caddy.community/api/apt/deb/caddy-stable.sources.list' | sudo tee /etc/apt/sources.list.d/caddy-stable.sources.list
-        sudo apt-get update
-        sudo apt-get install -y caddy
+        # Try installing caddy via apt (simpler method)
+        sudo apt-get update -qq 2>/dev/null || true
+        if sudo apt-get install -y -qq caddy 2>/dev/null; then
+            echo -e "${GREEN}✓ Caddy installed via apt${NC}"
+        else
+            # Fallback: install via curl
+            echo -e "${YELLOW}Apt installation failed, trying direct binary download...${NC}"
+            CADDY_VERSION=$(curl -s 'https://api.github.com/repos/caddyserver/caddy/releases/latest' | grep -oP '"tag_name": "\Kv[^"]*')
+            CADDY_URL="https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_linux_amd64.tar.gz"
+            if curl -fsSL "$CADDY_URL" 2>/dev/null | tar xz -C /tmp/ 2>/dev/null && sudo mv /tmp/caddy /usr/local/bin/caddy && sudo chmod +x /usr/local/bin/caddy 2>/dev/null; then
+                echo -e "${GREEN}✓ Caddy installed from binary${NC}"
+            else
+                echo -e "${YELLOW}⚠️  Caddy installation failed (optional - backend will work without it)${NC}"
+            fi
+        fi
     elif command -v brew &> /dev/null; then
-        brew install caddy
+        brew install caddy 2>/dev/null && echo -e "${GREEN}✓ Caddy installed via Homebrew${NC}" || echo -e "${YELLOW}⚠️  Caddy installation failed${NC}"
     else
-        echo -e "${RED}⚠️  Caddy not found. Please install it manually from https://caddyserver.com${NC}"
+        echo -e "${YELLOW}⚠️  Caddy not found. You can install it manually from https://caddyserver.com${NC}"
     fi
 else
-    echo -e "${GREEN}✓ Caddy $(caddy version 2>/dev/null | head -1 || echo 'installed') found${NC}"
+    echo -e "${GREEN}✓ Caddy installed${NC}"
 fi
 
 echo -e "${BLUE}========================================${NC}"
