@@ -42,6 +42,54 @@ const deserialize = (row) => {
     return row;
 };
 
+const syncDomainsWithCaddy = async () => {
+    return new Promise((resolve, reject) => {
+        db.all('SELECT * FROM domains', [], async (err, rows) => {
+            if (err) return reject(err);
+
+            const domains = rows.map(deserialize);
+            const routes = domains.map(d => ({
+                match: [{ host: [d.host] }],
+                handle: [{
+                    handler: "reverse_proxy",
+                    upstreams: [{ dial: d.upstream }]
+                }]
+            }));
+
+            try {
+                // DELETE old routes and POST new ones to avoid 409 Conflict
+                // Caddy's API can be picky about PUT/POST on existing keys in some environments
+                try {
+                    await axios.delete(`${CADDY_ADMIN_API}/config/apps/http/servers/srv0/routes`, { timeout: 2000 });
+                } catch (e) {
+                    // Ignore 404 if routes didn't exist
+                }
+
+                await axios.post(`${CADDY_ADMIN_API}/config/apps/http/servers/srv0/routes`, routes, {
+                    headers: { 'Content-Type': 'application/json' },
+                    timeout: 5000
+                });
+
+                // Also ensure srv0 is listening on both 80 and 443 for automatic HTTPS
+                try {
+                    await axios.delete(`${CADDY_ADMIN_API}/config/apps/http/servers/srv0/listen`, { timeout: 2000 });
+                } catch (e) { }
+
+                await axios.post(`${CADDY_ADMIN_API}/config/apps/http/servers/srv0/listen`, [":80", ":443"], {
+                    headers: { 'Content-Type': 'application/json' },
+                    timeout: 2000
+                });
+
+                console.log(`[SYNC] Successfully synced ${routes.length} domains and configured ports to Caddy.`);
+                resolve();
+            } catch (error) {
+                console.error('[SYNC] Failed to sync with Caddy:', error.response?.data || error.message);
+                reject(error);
+            }
+        });
+    });
+};
+
 // --- Servers ---
 app.get('/api/servers', (req, res) => {
     db.all('SELECT * FROM servers', [], (err, rows) => {
@@ -186,8 +234,9 @@ app.post('/api/domains', (req, res) => {
     const d = req.body;
     db.run('INSERT INTO domains (host, upstream, ssl, type, status) VALUES (?, ?, ?, ?, ?)',
         [d.host, d.upstream, d.ssl ? 1 : 0, d.type || 'proxy', d.status || 'active'],
-        function (err) {
+        async function (err) {
             if (err) return res.status(500).json({ error: err.message });
+            try { await syncDomainsWithCaddy(); } catch (e) { } // best effort
             db.get('SELECT * FROM domains WHERE id = ?', [this.lastID], (err, row) => {
                 res.json(deserialize(row));
             });
@@ -195,23 +244,26 @@ app.post('/api/domains', (req, res) => {
 });
 
 app.delete('/api/domains/:id', (req, res) => {
-    db.run('DELETE FROM domains WHERE id = ?', req.params.id, function (err) {
+    db.run('DELETE FROM domains WHERE id = ?', req.params.id, async function (err) {
         if (err) return res.status(500).json({ error: err.message });
+        try { await syncDomainsWithCaddy(); } catch (e) { }
         res.json({ success: true });
     });
 });
 
 app.post('/api/domains/:id/toggle-ssl', (req, res) => {
-    db.run('UPDATE domains SET ssl = 1 - ssl WHERE id = ?', req.params.id, function (err) {
+    db.run('UPDATE domains SET ssl = 1 - ssl WHERE id = ?', req.params.id, async function (err) {
         if (err) return res.status(500).json({ error: err.message });
+        try { await syncDomainsWithCaddy(); } catch (e) { }
         res.json({ success: true });
     });
 });
 
 // --- Caddy Admin API Proxy (Generic Nested Paths) ---
-app.all('/api/caddy/config/*', async (req, res) => {
+app.all(/^\/api\/caddy\/config\/(.*)/, async (req, res) => {
     const configPath = req.params[0] || '';
     const targetUrl = `${CADDY_ADMIN_API}/config/${configPath}`;
+    console.log(`[PROXY] ${req.method} ${req.url} -> ${targetUrl}`);
 
     try {
         let response;
@@ -248,9 +300,10 @@ app.all('/api/caddy/config/*', async (req, res) => {
     }
 });
 
-app.all('/api/caddy/pki/*', async (req, res) => {
+app.all(/^\/api\/caddy\/pki\/(.*)/, async (req, res) => {
     const pkiPath = req.params[0] || '';
     const targetUrl = `${CADDY_ADMIN_API}/pki/${pkiPath}`;
+    console.log(`[PROXY] ${req.method} ${req.url} -> ${targetUrl}`);
 
     try {
         const response = await axios({
