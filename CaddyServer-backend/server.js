@@ -80,7 +80,27 @@ const syncDomainsWithCaddy = async () => {
                     timeout: 2000
                 });
 
-                console.log(`[SYNC] Successfully synced ${routes.length} domains and configured ports to Caddy.`);
+                // Configure TLS to use Internal Issuer for local development domains
+                // This prevents Caddy from failing on domains like 'mycaddyserver.com' that point to private IPs
+                const tlsConfig = {
+                    automation: {
+                        policies: [{
+                            subjects: domains.map(d => d.host),
+                            issuers: [{ module: "internal" }]
+                        }]
+                    }
+                };
+
+                try {
+                    await axios.post(`${CADDY_ADMIN_API}/config/apps/tls`, tlsConfig, {
+                        headers: { 'Content-Type': 'application/json' },
+                        timeout: 2000
+                    });
+                } catch (e) {
+                    console.error('[SYNC] Failed to configure TLS:', e.message);
+                }
+
+                console.log(`[SYNC] Successfully synced ${routes.length} domains and configured ports/TLS to Caddy.`);
                 resolve();
             } catch (error) {
                 console.error('[SYNC] Failed to sync with Caddy:', error.response?.data || error.message);
