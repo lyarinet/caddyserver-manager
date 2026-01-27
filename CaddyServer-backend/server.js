@@ -1,0 +1,278 @@
+const express = require('express');
+const cors = require('cors');
+const axios = require('axios');
+require('dotenv').config();
+const db = require('./db');
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+const CADDY_ADMIN_API = process.env.CADDY_ADMIN_API || 'http://localhost:2019';
+
+app.use(cors());
+app.use(express.json());
+
+// Helper to stringify/parse tags and JSON
+const serialize = (obj) => {
+    const newObj = { ...obj };
+    if (newObj.tags && Array.isArray(newObj.tags)) newObj.tags = JSON.stringify(newObj.tags);
+    if (newObj.content && typeof newObj.content === 'object') newObj.content = JSON.stringify(newObj.content);
+    if (newObj.details && typeof newObj.details === 'object') newObj.details = JSON.stringify(newObj.details);
+    return newObj;
+};
+
+const deserialize = (row) => {
+    if (!row) return row;
+    if (row.tags) {
+        try { row.tags = JSON.parse(row.tags); } catch (e) { row.tags = []; }
+    }
+    if (row.content) {
+        try { row.content = JSON.parse(row.content); } catch (e) { row.content = {}; }
+    }
+    if (row.details) {
+        try { row.details = JSON.parse(row.details); } catch (e) { row.details = {}; }
+    }
+    // Convert SQLite 1/0 to boolean
+    if (row.requiresAuth !== undefined) row.requiresAuth = !!row.requiresAuth;
+    if (row.isActive !== undefined) row.isActive = !!row.isActive;
+    if (row.pullConfig !== undefined) row.pullConfig = !!row.pullConfig;
+    if (row.ssl !== undefined) row.ssl = !!row.ssl;
+
+    // Ensure id is string for React
+    if (row.id) row.id = row.id.toString();
+    return row;
+};
+
+// --- Servers ---
+app.get('/api/servers', (req, res) => {
+    db.all('SELECT * FROM servers', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows.map(deserialize));
+    });
+});
+
+app.post('/api/servers', (req, res) => {
+    const s = serialize(req.body);
+    const query = `INSERT INTO servers 
+    (name, description, tags, apiUrl, apiPort, apiPath, requiresAuth, isActive, pullConfig, status, type) 
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+    const params = [
+        s.name, s.description || '', s.tags || '[]', s.apiUrl, s.apiPort, s.apiPath || '/config/',
+        s.requiresAuth ? 1 : 0, s.isActive ? 1 : 0, s.pullConfig ? 1 : 0, s.status || 'online', s.type || 'managed'
+    ];
+
+    db.run(query, params, function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        db.get('SELECT * FROM servers WHERE id = ?', [this.lastID], (err, row) => {
+            res.json(deserialize(row));
+        });
+    });
+});
+
+app.put('/api/servers/:id', (req, res) => {
+    const s = serialize(req.body);
+    const query = `UPDATE servers SET 
+    name = ?, description = ?, tags = ?, apiUrl = ?, apiPort = ?, apiPath = ?, 
+    requiresAuth = ?, isActive = ?, pullConfig = ?, status = ?, type = ? 
+    WHERE id = ?`;
+    const params = [
+        s.name, s.description, s.tags, s.apiUrl, s.apiPort, s.apiPath,
+        s.requiresAuth ? 1 : 0, s.isActive ? 1 : 0, s.pullConfig ? 1 : 0, s.status, s.type,
+        req.params.id
+    ];
+
+    db.run(query, params, function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        db.get('SELECT * FROM servers WHERE id = ?', [req.params.id], (err, row) => {
+            res.json(deserialize(row));
+        });
+    });
+});
+
+app.delete('/api/servers/:id', (req, res) => {
+    db.run('DELETE FROM servers WHERE id = ?', req.params.id, function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true });
+    });
+});
+
+app.post('/api/servers/:serverId/apply/:configId', async (req, res) => {
+    const { serverId, configId } = req.params;
+
+    db.get('SELECT * FROM servers WHERE id = ?', [serverId], (err, server) => {
+        if (err || !server) return res.status(404).json({ error: 'Server not found' });
+
+        db.get('SELECT * FROM configs WHERE id = ?', [configId], async (err, config) => {
+            if (err || !config) return res.status(404).json({ error: 'Configuration not found' });
+
+            const s = deserialize(server);
+            const c = deserialize(config);
+
+            const targetUrl = `${s.apiUrl}:${s.apiPort}/load`;
+
+            try {
+                const response = await axios.post(targetUrl, c.content, {
+                    headers: { 'Content-Type': 'application/json' },
+                    timeout: 5000
+                });
+
+                // Log the action
+                db.run('INSERT INTO logs (user, action, details) VALUES (?, ?, ?)',
+                    ['admin', 'APPLY_CONFIG', JSON.stringify({ server: s.name, config: c.name, status: response.status })]);
+
+                res.json({ message: 'Configuration applied successfully', status: response.status });
+            } catch (error) {
+                res.status(500).json({
+                    error: 'Failed to apply configuration to remote server',
+                    details: error.response?.data || error.message
+                });
+            }
+        });
+    });
+});
+
+
+// --- Logs ---
+app.get('/api/logs', (req, res) => {
+    db.all('SELECT * FROM logs ORDER BY timestamp DESC', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows.map(deserialize));
+    });
+});
+
+app.post('/api/logs', (req, res) => {
+    const { user, action, details } = req.body;
+    db.run('INSERT INTO logs (user, action, details) VALUES (?, ?, ?)', [user, action, JSON.stringify(details)], function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ id: this.lastID.toString() });
+    });
+});
+
+// --- Configurations ---
+app.get('/api/configs', (req, res) => {
+    db.all('SELECT * FROM configs', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows.map(deserialize));
+    });
+});
+
+app.post('/api/configs', (req, res) => {
+    const c = serialize(req.body);
+    db.run('INSERT INTO configs (name, description, version, tags, content, status) VALUES (?, ?, ?, ?, ?, ?)',
+        [c.name, c.description || '', c.version || '1.0', c.tags || '[]', c.content || '{}', c.status || 'draft'],
+        function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            db.get('SELECT * FROM configs WHERE id = ?', [this.lastID], (err, row) => {
+                res.json(deserialize(row));
+            });
+        });
+});
+
+app.delete('/api/configs/:id', (req, res) => {
+    db.run('DELETE FROM configs WHERE id = ?', req.params.id, function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true });
+    });
+});
+
+// --- Domains ---
+app.get('/api/domains', (req, res) => {
+    db.all('SELECT * FROM domains', [], (err, rows) => {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json(rows.map(deserialize));
+    });
+});
+
+app.post('/api/domains', (req, res) => {
+    const d = req.body;
+    db.run('INSERT INTO domains (host, upstream, ssl, type, status) VALUES (?, ?, ?, ?, ?)',
+        [d.host, d.upstream, d.ssl ? 1 : 0, d.type || 'proxy', d.status || 'active'],
+        function (err) {
+            if (err) return res.status(500).json({ error: err.message });
+            db.get('SELECT * FROM domains WHERE id = ?', [this.lastID], (err, row) => {
+                res.json(deserialize(row));
+            });
+        });
+});
+
+app.delete('/api/domains/:id', (req, res) => {
+    db.run('DELETE FROM domains WHERE id = ?', req.params.id, function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true });
+    });
+});
+
+app.post('/api/domains/:id/toggle-ssl', (req, res) => {
+    db.run('UPDATE domains SET ssl = 1 - ssl WHERE id = ?', req.params.id, function (err) {
+        if (err) return res.status(500).json({ error: err.message });
+        res.json({ success: true });
+    });
+});
+
+// --- Caddy Admin API Proxy (Generic Nested Paths) ---
+app.all('/api/caddy/config/*', async (req, res) => {
+    const configPath = req.params[0] || '';
+    const targetUrl = `${CADDY_ADMIN_API}/config/${configPath}`;
+
+    try {
+        let response;
+        const config = {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 5000
+        };
+
+        switch (req.method) {
+            case 'GET':
+                response = await axios.get(targetUrl, config);
+                break;
+            case 'POST':
+                response = await axios.post(targetUrl, req.body, config);
+                break;
+            case 'PUT':
+                response = await axios.put(targetUrl, req.body, config);
+                break;
+            case 'PATCH':
+                response = await axios.patch(targetUrl, req.body, config);
+                break;
+            case 'DELETE':
+                response = await axios.delete(targetUrl, config);
+                break;
+            default:
+                return res.status(405).json({ error: 'Method not allowed' });
+        }
+        res.status(response.status).json(response.data);
+    } catch (error) {
+        res.status(error.response?.status || 500).json({
+            error: `Failed to proxy ${req.method} to Caddy Admin API`,
+            details: error.response?.data || error.message
+        });
+    }
+});
+
+app.post('/api/caddy/load', async (req, res) => {
+    try {
+        const response = await axios.post(`${CADDY_ADMIN_API}/load`, req.body, {
+            headers: { 'Content-Type': 'application/json' },
+            timeout: 5000
+        });
+        res.json({ message: 'Configuration loaded successfully', status: response.status });
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to load configuration into Caddy', details: error.message });
+    }
+});
+
+app.post('/api/caddy/adapt', async (req, res) => {
+    try {
+        const contentType = req.headers['content-type'] || 'text/caddyfile';
+        const response = await axios.post(`${CADDY_ADMIN_API}/adapt`, req.body, {
+            headers: { 'Content-Type': contentType },
+            timeout: 5000
+        });
+        res.json(response.data);
+    } catch (error) {
+        res.status(500).json({ error: 'Failed to adapt configuration', details: error.message });
+    }
+});
+
+app.listen(PORT, () => {
+    console.log(`Backend Middleware running on http://localhost:${PORT}`);
+});
