@@ -248,15 +248,56 @@ app.all('/api/caddy/config/*', async (req, res) => {
     }
 });
 
-app.post('/api/caddy/load', async (req, res) => {
+app.all('/api/caddy/pki/*', async (req, res) => {
+    const pkiPath = req.params[0] || '';
+    const targetUrl = `${CADDY_ADMIN_API}/pki/${pkiPath}`;
+
     try {
-        const response = await axios.post(`${CADDY_ADMIN_API}/load`, req.body, {
+        const response = await axios({
+            method: req.method,
+            url: targetUrl,
+            data: req.body,
             headers: { 'Content-Type': 'application/json' },
             timeout: 5000
         });
-        res.json({ message: 'Configuration loaded successfully', status: response.status });
+        res.status(response.status).json(response.data);
     } catch (error) {
-        res.status(500).json({ error: 'Failed to load configuration into Caddy', details: error.message });
+        res.status(error.response?.status || 500).json({
+            error: `Failed to proxy PKI request to Caddy`,
+            details: error.response?.data || error.message
+        });
+    }
+});
+
+app.post('/api/caddy/load', async (req, res) => {
+    // ...
+});
+
+app.post('/api/caddy/load-caddyfile', async (req, res) => {
+    const { caddyfile } = req.body;
+    if (!caddyfile) return res.status(400).json({ error: 'Caddyfile content is required' });
+
+    try {
+        // 1. Adapt Caddyfile to JSON
+        const adaptRes = await axios.post(`${CADDY_ADMIN_API}/adapt`, caddyfile, {
+            headers: { 'Content-Type': 'text/caddyfile' }
+        });
+
+        // 2. Load the adapted JSON into Caddy
+        const loadRes = await axios.post(`${CADDY_ADMIN_API}/load`, adaptRes.data, {
+            headers: { 'Content-Type': 'application/json' }
+        });
+
+        res.json({
+            message: 'Caddyfile adapted and loaded successfully',
+            adaptedConfig: adaptRes.data,
+            status: loadRes.status
+        });
+    } catch (error) {
+        res.status(500).json({
+            error: 'Failed to adapt or load Caddyfile',
+            details: error.response?.data || error.message
+        });
     }
 });
 
