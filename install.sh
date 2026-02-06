@@ -118,19 +118,32 @@ if ! command -v xcaddy &> /dev/null; then
     fi
 fi
 
-# Build Caddy with Layer4 and DNS modules
-echo "🏗 Building Caddy with Layer4 and DNS modules..."
+# Build Caddy with Layer4 and all required DNS modules
+echo "🏗 Building Caddy with Layer4 and 15+ DNS modules..."
 # Explicitly pass PATH to ensure xcaddy finds the correct go binary
 PATH=/usr/local/go/bin:$PATH xcaddy build v2.10.2 \
     --with github.com/mholt/caddy-l4 \
     --with github.com/caddy-dns/cloudns \
     --with github.com/caddy-dns/cloudflare \
+    --with github.com/caddy-dns/duckdns \
+    --with github.com/caddy-dns/gandi \
+    --with github.com/caddy-dns/route53 \
+    --with github.com/caddy-dns/digitalocean \
+    --with github.com/caddy-dns/googleclouddns \
+    --with github.com/caddy-dns/azure \
+    --with github.com/caddy-dns/namecheap \
+    --with github.com/caddy-dns/vultr \
+    --with github.com/caddy-dns/ovh \
+    --with github.com/caddy-dns/hetzner \
+    --with github.com/caddy-dns/porkbun \
+    --with github.com/caddy-dns/godaddy \
+    --with github.com/caddy-dns/acmedns \
     --output ./caddy_custom
 
 sudo chmod +x ./caddy_custom
 sudo mv ./caddy_custom /usr/bin/caddy
 sudo setcap cap_net_bind_service=+ep /usr/bin/caddy
-echo "✅ Custom Caddy (v2.10.2 with Layer4/DNS) installed to /usr/bin/caddy"
+echo "✅ Custom Caddy (v2.10.2 with Layer4 & DNS Suite) installed to /usr/bin/caddy"
 
 # 6. Install Project Dependencies
 echo "🏗 Installing Project Dependencies..."
