@@ -1,0 +1,31 @@
+# Mobile App
+CaddyServer-mobile-flutter/
+CaddyServer-mobile/
+android-sdk
+
+# Dependencies
+node_modules/
+.npm/
+
+# Environment
+.env
+*.log
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# built
+deploy.sh
+build_mobile.sh
+build_web.sh
+build_desktop.sh
+build_linux.sh
+
+# 
