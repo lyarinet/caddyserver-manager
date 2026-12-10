@@ -1,0 +1,13 @@
+{
+  "admin": { "listen": "127.0.0.1:2019" },
+  "apps": {
+    "http": {
+      "servers": {
+        "srv0": {
+          "listen": [":80"],
+          "routes": [{ "handle": [{ "handler": "static_response", "status_code": 404 }] }]
+        }
+      }
+    }
+  }
+}

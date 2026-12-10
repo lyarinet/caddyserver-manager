@@ -19,13 +19,30 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const app = express();
 const PORT = process.env.PORT || 4000;
 const CADDY_ADMIN_API = process.env.CADDY_ADMIN_API || 'http://localhost:2019';
+const CONTAINER_MODE = process.env.CONTAINER_MODE === 'true';
+let ready = false;
 
 app.use(cors());
 app.use(express.json({ limit: '50mb', strict: false }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 
+// The compiled frontend contains public login assets, with no server secrets.
+const distPath = path.resolve(__dirname, '../CaddyServer-frontend/dist');
+app.use(express.static(distPath));
+
 // Setup auth routes BEFORE middleware
 setupAuthRoutes(app);
+
+app.get('/api/health', async (req, res) => {
+    try {
+        if (!ready) return res.status(503).json({ status: 'starting' });
+        await new Promise((resolve, reject) => db.get('SELECT 1', err => err ? reject(err) : resolve()));
+        await axios.get(`${CADDY_ADMIN_API}/config/`, { timeout: 2000 });
+        res.json({ status: 'ok' });
+    } catch (err) {
+        res.status(503).json({ status: 'unavailable' });
+    }
+});
 
 // Public discovery endpoints for mobile app
 app.get('/api/ping', (req, res) => res.json({ status: 'ok', message: 'pong', timestamp: new Date().toISOString() }));
@@ -41,6 +58,15 @@ app.get('/api/system/discovery', (req, res) => {
 
 // Apply auth middleware to all other routes
 app.use(authMiddleware);
+
+// Host service management and in-place binary replacement belong outside Docker.
+if (CONTAINER_MODE) app.use((req, res, next) => {
+    if ((req.method === 'POST' && ['/api/system/restart', '/api/caddy/build'].includes(req.path)) ||
+        (req.method === 'POST' && req.path === '/api/caddy/control/stop')) {
+        return res.status(409).json({ error: 'Manage the container with Docker Compose; rebuild the image to change modules.' });
+    }
+    next();
+});
 
 // --- System Management Endpoints (Mobile/Web) ---
 app.post('/api/system/restart', (req, res) => {
@@ -72,10 +98,6 @@ app.get('/api/system/logs', (req, res) => {
         res.json({ logs: stdout });
     });
 });
-
-// Serve static files from the frontend build directory
-const distPath = path.resolve(__dirname, '../CaddyServer-frontend/dist');
-app.use(express.static(distPath));
 
 // Helper for host validation (DNS compliant)
 const isValidHost = (host) => {
@@ -631,7 +653,7 @@ const syncFullCaddyConfig = async () => {
                             const validCustomRoutes = customRoutesArrays.flat().filter(r => r);
                             const activeRoutes = routes.filter(r => !r.is_custom);
 
-                            const systemRoutes = [{
+                            const systemRoutes = CONTAINER_MODE ? [] : [{
                                 match: [{ path: ["/api/*", "/terminal"] }],
                                 handle: [{ handler: "reverse_proxy", upstreams: [{ dial: "127.0.0.1:4000" }] }]
                             }];
@@ -1491,7 +1513,8 @@ const startServer = async () => {
 
         if (await waitForCaddy()) {
             try {
-                await syncFullCaddyConfig();
+                if (process.env.CADDY_SKIP_INITIAL_SYNC !== 'true') await syncFullCaddyConfig();
+                ready = true;
                 console.log('[STARTUP] Initial sync completed successfully.');
             } catch (err) {
                 console.error('[STARTUP] Initial sync failed:', err.message);
@@ -1501,7 +1524,7 @@ const startServer = async () => {
 };
 
 
-startServer();
+startServer().catch(err => { console.error('[STARTUP]', err); process.exit(1); });
 
 app.post('/api/caddy/format', async (req, res) => {
     const { caddyfile } = req.body;
@@ -1595,7 +1618,7 @@ app.post('/api/caddy/load', async (req, res) => {
 });
 
 // --- Caddyfile Persistence ---
-const CADDYFILE_PATH = path.resolve(__dirname, '../Caddyfile');
+const CADDYFILE_PATH = process.env.CADDYFILE_PATH || path.resolve(__dirname, '../Caddyfile');
 
 app.post('/api/caddy/save', async (req, res) => {
     const { caddyfile } = req.body;

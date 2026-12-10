@@ -31,6 +31,7 @@ jobs:
         run: |
           mkdir -p release-assets
           tar -czf release-assets/caddy-manager-source.tar.gz \
+            --exclude='release-assets' \
             --exclude='.git' \
             --exclude='node_modules' \
             --exclude='*.db' \
@@ -38,6 +39,8 @@ jobs:
             .
           cp install.sh release-assets/install.sh
           cp README.md release-assets/README.md
+          cp compose.yaml release-assets/compose.yaml
+          cp .env.example release-assets/.env.example
 
       - name: Upload Release Assets
         uses: softprops/action-gh-release@v2
@@ -47,5 +50,7 @@ jobs:
             release-assets/caddy-manager-source.tar.gz
             release-assets/install.sh
             release-assets/README.md
+            release-assets/compose.yaml
+            release-assets/.env.example
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

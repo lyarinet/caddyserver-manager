@@ -4,10 +4,27 @@ const db = require('./db');
 
 // Secret key for JWT (in production, use environment variable)
 const JWT_SECRET = process.env.JWT_SECRET || 'caddyserver-webui-secret-key-2026';
+if (process.env.CONTAINER_MODE === 'true' && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32)) {
+    throw new Error('Containers require JWT_SECRET with at least 32 characters');
+}
 const TOKEN_EXPIRY = '24h';
 
 const initCredentials = async () => {
-    // Database initialization is handled in db.js
+    if (process.env.CONTAINER_MODE === 'true') {
+        const count = await new Promise((resolve, reject) => {
+            db.get('SELECT COUNT(*) AS count FROM users', (err, row) => err ? reject(err) : resolve(row.count));
+        });
+        if (count === 0) {
+            const password = process.env.ADMIN_PASSWORD;
+            if (!password || password.length < 12) throw new Error('ADMIN_PASSWORD must contain at least 12 characters');
+            const hash = await bcrypt.hash(password, 12);
+            await new Promise((resolve, reject) => {
+                db.run('INSERT INTO users (username, passwordHash, role, permissions) VALUES (?, ?, ?, ?)',
+                    [process.env.ADMIN_USERNAME || 'admin', hash, 'admin', '["all"]'],
+                    err => err ? reject(err) : resolve());
+            });
+        }
+    }
     console.log('[AUTH] RBAC initialization ready (via DB)');
 };
 
@@ -156,7 +173,7 @@ const setupAuthRoutes = (app) => {
     });
 
     // Change password endpoint
-    app.post('/api/auth/change-password', async (req, res) => {
+    app.post('/api/auth/change-password', authMiddleware, async (req, res) => {
         const { currentPassword, newPassword } = req.body;
         const username = req.user.username;
 

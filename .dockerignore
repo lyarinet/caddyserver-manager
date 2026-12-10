@@ -1,0 +1,16 @@
+**
+!Dockerfile
+!docker/
+!docker/**
+!CaddyServer-backend/
+!CaddyServer-backend/package.json
+!CaddyServer-backend/package-lock.json
+!CaddyServer-backend/server.js
+!CaddyServer-backend/db.js
+!CaddyServer-backend/auth.js
+!CaddyServer-backend/terminal.js
+!CaddyServer-frontend/
+!CaddyServer-frontend/**
+CaddyServer-frontend/node_modules
+CaddyServer-frontend/dist
+CaddyServer-frontend/.env*
