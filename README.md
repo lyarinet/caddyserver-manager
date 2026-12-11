@@ -210,6 +210,10 @@ Run the orchestration script to start or check the service status (does not bloc
 
 ##  Configuration
 
+Source installations require **Node.js 22.12 or newer**. The Docker image includes
+Node 22. See the [dependency security notes](docs/dependency-security.md) for the
+updated dependencies and upgrade validation.
+
 ### Environmental Variables
 Create a `.env` file in the `CaddyServer-backend` directory:
 - `JWT_SECRET`: Secure token for session management.

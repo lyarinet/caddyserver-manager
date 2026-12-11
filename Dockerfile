@@ -22,7 +22,7 @@ FROM ${NODE_IMAGE} AS backend-build
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
 WORKDIR /build
 COPY CaddyServer-backend/package*.json ./
-ENV npm_config_nodedir=/usr/local
+ENV npm_config_nodedir=/usr/local npm_config_build_from_source=true
 RUN npm ci --omit=dev
 
 FROM ${NODE_IMAGE}

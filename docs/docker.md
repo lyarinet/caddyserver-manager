@@ -125,6 +125,10 @@ Image builds use npm lockfiles and compile SQLite/node-pty for each target platf
 
 ## Maintainers: image publication
 
+The [dependency security update](dependency-security.md) documents the corrected
+npm dependencies, required Node version and upgrade checks. Both complete npm
+lockfiles must pass the audit job before an image can be built or published.
+
 `.github/workflows/docker.yml` builds and runs a real container smoke test for
 pull requests. It checks login, refusal of anonymous terminal access, routing and
 password/database/configuration persistence after restart. Successful pushes to
