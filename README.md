@@ -1,5 +1,27 @@
 # Caddy Manager
 
+## Docker quick start
+
+Run the dashboard, API and Caddy in one container with persistent storage:
+
+```sh
+cp .env.example .env
+# Set JWT_SECRET (32+ characters) and ADMIN_PASSWORD (12+ characters) in .env.
+docker compose up -d --wait
+```
+
+Open <http://localhost:8080> and log in as `admin` with your chosen password.
+The image is `ghcr.io/cbmathieu/caddyserver-manager:latest` (Linux amd64/arm64).
+Download `compose.yaml` and `.env.example` from the same release; cloning and
+building are optional once the image is published.
+
+See the **[Docker guide](docs/docker.md)** for first publication, local builds,
+custom DNS modules, volumes, updates, backups and reverse proxy integration.
+The native installation instructions below use different default credentials;
+Docker creates only the administrator you configure.
+
+---
+
 **The ultimate visual control plane for modern Caddy Server orchestration.**
 
 Caddy Manager is a full-stack dashboard designed to simplify the management of Caddy Server. It provides a sleek, high-performance interface for managing domains, SSL certificates, TCP/UDP streams (port forwarding), and real-time terminal interaction..
@@ -187,6 +209,10 @@ Run the orchestration script to start or check the service status (does not bloc
 ---
 
 ##  Configuration
+
+Source installations require **Node.js 22.12 or newer**. The Docker image includes
+Node 22. See the [dependency security notes](docs/dependency-security.md) for the
+updated dependencies and upgrade validation.
 
 ### Environmental Variables
 Create a `.env` file in the `CaddyServer-backend` directory:

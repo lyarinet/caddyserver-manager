@@ -6,6 +6,8 @@ on:
 
 jobs:
   deploy:
+    # Opt in only on installations configured for native SSH deployment.
+    if: vars.ENABLE_SSH_DEPLOY == 'true'
     name: Production Deployment
     runs-on: ubuntu-latest
     steps:

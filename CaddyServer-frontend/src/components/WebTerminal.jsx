@@ -75,7 +75,8 @@ const WebTerminal = ({ theme }) => {
 
         // Connect to WebSocket - Dynamic Host Construction
         const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-        const wsUrl = `${protocol}//${window.location.host}/terminal`;
+        const token = encodeURIComponent(localStorage.getItem('caddy-token') || '');
+        const wsUrl = `${protocol}//${window.location.host}/terminal?token=${token}`;
         const ws = new WebSocket(wsUrl);
         wsRef.current = ws;
 

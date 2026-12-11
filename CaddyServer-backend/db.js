@@ -1,7 +1,8 @@
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 
-const dbPath = path.resolve(__dirname, 'database.sqlite');
+const dbPath = path.resolve(process.env.DATABASE_PATH || path.join(__dirname, 'database.sqlite'));
+require('fs').mkdirSync(path.dirname(dbPath), { recursive: true });
 const db = new sqlite3.Database(dbPath, (err) => {
   if (err) console.error('Error opening database', err.message);
   else console.log('Connected to SQLite database.');
@@ -101,6 +102,22 @@ db.serialize(() => {
     alterTable('health_check_path', 'TEXT', "'/'");
   });
 
+  // Create before scheduling PRAGMA/migrations, including on an empty volume.
+  db.run(`CREATE TABLE IF NOT EXISTS streams (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    template TEXT DEFAULT 'relay',
+    listen_port INTEGER NOT NULL,
+    protocol TEXT DEFAULT 'tcp',
+    upstream_host TEXT NOT NULL,
+    upstream_port INTEGER NOT NULL,
+    status TEXT DEFAULT 'active',
+    proxy_protocol TEXT,
+    allowed_ips TEXT DEFAULT '',
+    blocked_ips TEXT DEFAULT '',
+    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
+  )`);
+
   // Migration for streams
   db.all("PRAGMA table_info(streams)", (err, columns) => {
     if (err) return;
@@ -122,21 +139,6 @@ db.serialize(() => {
     }
   });
 
-  // Streams table for TCP/UDP port forwarding
-  db.run(`CREATE TABLE IF NOT EXISTS streams (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    template TEXT DEFAULT 'relay',
-    listen_port INTEGER NOT NULL,
-    protocol TEXT DEFAULT 'tcp',
-    upstream_host TEXT NOT NULL,
-    upstream_port INTEGER NOT NULL,
-    status TEXT DEFAULT 'active',
-    allowed_ips TEXT DEFAULT '',
-    blocked_ips TEXT DEFAULT '',
-    createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
-  )`);
-
   // App settings table
   db.run(`CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -154,6 +156,8 @@ db.serialize(() => {
     createdAt DATETIME DEFAULT CURRENT_TIMESTAMP
   )`);
 
+  // Native installer compatibility. Containers bootstrap one explicit administrator.
+  if (process.env.CONTAINER_MODE !== 'true') {
   // Insert default users (passwords are pre-hashed for stability in init)
   // admin: caddy123
   db.run(`INSERT OR IGNORE INTO users (username, passwordHash, role, permissions) 
@@ -162,6 +166,7 @@ db.serialize(() => {
   // asifagaria: @dminkaka
   db.run(`INSERT OR IGNORE INTO users (username, passwordHash, role, permissions) 
           VALUES ('asifagaria', '$2b$10$r3znT/HsWxVPf2hsi8E.weh1yPpQBB7L3y4t2FqWUdkpTa225oeNq', 'superuser', '["all"]')`);
+  }
 
   // Insert default settings if not exists
   db.run(`INSERT OR IGNORE INTO settings (key, value) VALUES ('app_title', 'Caddyserver WebUI')`);

@@ -1,11 +1,23 @@
 const WebSocket = require('ws');
 const pty = require('node-pty');
 const os = require('os');
+const { verifyToken } = require('./auth');
 
 const shell = os.platform() === 'win32' ? 'powershell.exe' : 'bash';
 
 function createTerminalServer(server) {
-    const wss = new WebSocket.Server({ server, path: '/terminal' });
+    const wss = new WebSocket.Server({
+        server,
+        path: '/terminal',
+        verifyClient: ({ req }, done) => {
+            if (process.env.CONTAINER_MODE === 'true' && process.env.TERMINAL_ENABLED !== 'true') {
+                return done(false, 403, 'Terminal disabled');
+            }
+            const token = new URL(req.url, 'http://localhost').searchParams.get('token');
+            const user = token && verifyToken(token);
+            done(!!user && ['admin', 'superuser'].includes(user.role), 401, 'Administrator authentication required');
+        }
+    });
 
     wss.on('connection', (ws) => {
         console.log('[TERMINAL] New terminal session connected');
